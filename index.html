@@ -831,7 +831,13 @@ async function fbUpsertUser(acc,pass){ // ينشئ حساب الدخول (أو �
   await FB.db.doc("users/"+uid).set({u:acc.u.toLowerCase(),name:acc.name,role:acc.role,dept:acc.dept||"",teacherId:r.teacherId||null,deptId:r.deptId||null,email:r.email||"",disabled:false});
   return uid;
 }
-async function fbImportUsers(list,onProg){ const fails=[]; let ok=0; for(let i=0;i<list.length;i++){ if(onProg&&onProg(i,list.length)===false) break; try{ await fbUpsertUser(list[i],list[i].p); ok++; }catch(e){ fails.push(e.message); } } return {ok,fails}; }
+async function fbImportUsers(list,onProg){ const fails=[]; let ok=0, done=0; for(let i=0;i<list.length;i++){ if(onProg&&onProg(i,list.length)===false) break; try{ await fbUpsertUser(list[i],list[i].p); ok++; }catch(e){ fails.push(e.message); } done++; } return {ok,fails,complete:done===list.length}; }
+function fbStaleUsers(list){ // حسابات موجودة في النظام وغير موجودة في الملف الجديد (عدا حسابك الحالي)
+  const keep=new Set(list.map(a=>String(a.u).toLowerCase())); const me=(FB.auth&&FB.auth.currentUser)?FB.auth.currentUser.uid:"";
+  return (S.fbUsers||[]).filter(d=>!keep.has(String(d.u||"").toLowerCase())&&d.u!==S.user.uname&&d.uid!==me); }
+async function fbRemoveUsers(arr){ const fails=[]; let n=0; for(const d of arr){ try{ await FB.db.doc("users/"+d.uid).delete(); n++; }catch(e){ fails.push((d.name||d.u)+": "+fbErr(e)); } }
+  const caps=Object.assign({},S.root.userCaps||{}); let ch=false; arr.forEach(d=>{ if(caps[d.u]){ delete caps[d.u]; ch=true; } }); if(ch){ S.root.userCaps=caps; try{ await persistRoot(); }catch(_){} }
+  return {n,fails}; }
 async function fbRelinkUsers(){ // تحديث ربط المعلمين والأقسام بعد تغيير الكادر
   let n=0; for(const d of (S.fbUsers||[])){ if(d.role!=="teacher"&&d.role!=="coord") continue; const r=resolveAcct({u:d.u,name:d.name,role:d.role,dept:d.dept||""}); if(r.teacherId&&(r.teacherId!==d.teacherId||r.deptId!==d.deptId)){ await FB.db.doc("users/"+d.uid).update({teacherId:r.teacherId,deptId:r.deptId,email:r.email||d.email||""}); n++; } } return n; }
 const FB_RULES = `rules_version = '2';
@@ -2806,6 +2812,7 @@ function acctsFromRows(rows){
 async function importAccounts(list){
   const accts=[]; for(const a of list){ accts.push({u:a.u,name:a.name,role:a.role,dept:a.dept,h:await sha(a.u+"|"+a.p)}); }
   S.root.accounts=accts;
+  if(S.root.userCaps){ const keep=new Set(accts.map(a=>a.u)); const c={}; Object.keys(S.root.userCaps).forEach(k=>{ if(keep.has(k)) c[k]=S.root.userCaps[k]; }); S.root.userCaps=c; }
   // تحديث منسقي الأقسام في العام المعروض من الحسابات
   let setC=0; accts.filter(a=>a.role==="coord").forEach(a=>{ const r=resolveAcct(a); if(r.teacherId&&r.deptId){ const d=S.cfg.depts.find(d=>d.id===r.deptId); if(d&&d.coordEmail!==r.email){ d.coordEmail=r.email; setC++; } } });
   splitBack(); await persistRoot(); return setC;
@@ -2823,10 +2830,15 @@ function bindUsersFB(){
   const f=$("#u-file"); if(f) f.onchange=async e=>{ const file=e.target.files[0]; e.target.value=""; if(!file) return;
     try{ const {out,bad}=acctsFromRows(await readRows(file)); const by={}; out.forEach(a=>by[a.role]=(by[a.role]||0)+1);
       modal("استيراد المستخدمين إلى Firebase",`<p>قُرئ <b>${out.length}</b> حسابًا: ${Object.entries(by).map(([r,n])=>`${ROLE_NAMES[r]} ${n}`).join("، ")}.</p>${bad.length?`<p class="note">تُجوهلت صفوف ناقصة: ${bad.join("، ")}</p>`:""}
-       <p class="small">يُنشأ لكل مستخدم حساب دخول في Firebase وملف صلاحيات، ويُربط المعلم والمنسق بالكادر الحالي. الحسابات الموجودة تُحدَّث صلاحياتها فقط ولا تتغير كلمات مرورها. قد يستغرق ذلك دقيقة.</p><p class="small" style="color:var(--l4)">احذف ملف كلمات المرور بعد الرفع.</p>`,
-       [{t:"استيراد",cls:"pri",fn:async()=>{ const b=busy("إنشاء الحسابات"); try{ const r=await fbImportUsers(out,(i,n)=>b.set(i,n,`${i+1} من ${n}`));
+       <p class="small">يُنشأ لكل مستخدم حساب دخول في Firebase وملف صلاحيات، ويُربط المعلم والمنسق بالكادر الحالي. الحسابات الموجودة تُحدَّث صلاحياتها فقط ولا تتغير كلمات مرورها. قد يستغرق ذلك دقيقة.</p>
+       ${(()=>{ const st=fbStaleUsers(out); return st.length?`<div class="card" style="padding:10px;margin:8px 0;border:1px solid var(--l4)"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:700"><input type="checkbox" id="imp-rm" checked style="margin-top:4px"> حذف صلاحيات الحسابات غير الموجودة في الملف الجديد (${st.length} حسابًا)</label>
+        <details class="small" style="margin-top:6px"><summary>عرض الحسابات التي ستُحذف</summary><ul class="list-plain">${st.map(d=>`<li>${esc(d.name||"")} — <span dir="ltr">${esc(d.u||"")}</span> (${ROLE_NAMES[d.role]||d.role||""})</li>`).join("")}</ul></details>
+        <p class="small" style="margin:6px 0 0">لن يُحذف حسابك الحالي. الحساب المحذوف لا يستطيع الدخول للنظام، ويمكن إعادته برفعه في ملف لاحق.</p></div>`:`<p class="small">لا توجد حسابات قديمة خارج الملف.</p>`; })()}
+       <p class="small" style="color:var(--l4)">احذف ملف كلمات المرور بعد الرفع.</p>`,
+       [{t:"استيراد",cls:"pri",fn:async bg=>{ const rmOn=!!($("#imp-rm",bg)&&$("#imp-rm",bg).checked); const b=busy("إنشاء الحسابات"); try{ const r=await fbImportUsers(out,(i,n)=>b.set(i,n,`${i+1} من ${n}`));
+          let rm=null; if(rmOn&&r.complete){ const st=fbStaleUsers(out); if(st.length){ b.set(0,st.length,"حذف الحسابات القديمة"); rm=await fbRemoveUsers(st); logAct("حذف حسابات غير موجودة في ملف الاستيراد",`${rm.n} حسابًا`); } }
           out.filter(a=>a.role==="coord").forEach(a=>{ const x=resolveAcct(a); if(x.teacherId&&x.deptId){ const d=S.cfg.depts.find(d=>d.id===x.deptId); if(d) d.coordEmail=x.email; } }); await saveCfg();
-          logAct("استيراد المستخدمين",`${r.ok} حسابًا`); b.done(); modal("نتيجة الاستيراد",`<p>تم: <b>${r.ok}</b> حسابًا.</p>${r.fails.length?`<p class="note">تعذّر ${r.fails.length}:</p><ul class="list-plain small">${r.fails.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}`); }catch(e){ b.done(); toast(fbErr(e)); } }}]);
+          logAct("استيراد المستخدمين",`${r.ok} حسابًا`); b.done(); modal("نتيجة الاستيراد",`<p>تم: <b>${r.ok}</b> حسابًا.</p>${rm?`<p>حُذفت صلاحيات <b>${rm.n}</b> حسابًا غير موجود في الملف.</p>${rm.fails.length?`<p class="note">تعذّر حذف: ${rm.fails.map(esc).join("، ")}</p>`:""}`:""}${rmOn&&!r.complete?`<p class="note">توقف الاستيراد قبل اكتماله، فلم تُحذف الحسابات القديمة.</p>`:""}${r.fails.length?`<p class="note">تعذّر ${r.fails.length}:</p><ul class="list-plain small">${r.fails.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}`); }catch(e){ b.done(); toast(fbErr(e)); } }}]);
     }catch(err){ toast(err.message||"تعذّرت قراءة الملف"); } };
   const t=$("#u-tpl"); if(t) t.onclick=()=>saveFile("نموذج-المستخدمين.csv","\ufeff"+["الاسم,المادة,الوظيفة,اسم المستخدم,كلمة المرور","اسم المعلم,الرياضيات,معلم,y.albostani0101,كلمة-مرور"].join("\r\n"),"text/csv");
   const ad=$("#u-add"); if(ad) ad.onclick=()=>modal("إضافة حساب",`<div class="fields"><label class="f">الاسم<input id="ad-n"></label><label class="f">اسم المستخدم<input id="ad-u" dir="ltr"></label><label class="f">الوظيفة<select id="ad-r">${Object.entries(ROLE_NAMES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label><label class="f">المادة<select id="ad-d"><option value="">—</option>${S.cfg.depts.map(d=>`<option>${esc(d.name)}</option>`).join("")}</select></label><label class="f">كلمة المرور<input id="ad-p" dir="ltr"></label></div>`,
