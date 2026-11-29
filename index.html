@@ -2931,17 +2931,24 @@ function TSIG(){ return S.mode==="fb" ? (S.tsigFB||{}) : (S.root.tsig||{}); }
 async function tsigSave(did,obj){
   if(S.mode==="fb"){ await FB.db.doc("cfg/sig-"+did).set({sigs:obj,at:new Date().toISOString()}); S.tsigFB=Object.assign({},S.tsigFB||{}); S.tsigFB[did]=obj; }
   else { const m=Object.assign({},S.root.tsig||{}); if(obj&&Object.keys(obj).length) m[did]=obj; else delete m[did]; S.root.tsig=m; S.cfg.tsig=clone(m); await persistRoot(); } }
-function sgTok(s){ return normAr(s).replace(/(^|\s)(عبد|ابو|ابن|بن)\s+/g,"$1$2").split(" ").filter(Boolean).map(t=>t.replace(/^ال(?=..)/,"")); }
+const SG_TITLES=new Set(["ا","استاذ","استاذه","د","دكتور","سيد","م","مستر","مس","معلم","معلمه","منسق","شيخ"]);
+function sgTok(s){ return normAr(String(s||"").replace(/[.\/\\_()\-–:،,]/g," ")).replace(/(^|\s)(عبد|ابو|ابن|بن)\s+/g,"$1$2").split(" ").filter(Boolean).map(t=>t.replace(/^ال(?=..)/,"")).filter(t=>!SG_TITLES.has(t)); }
+function sgSame(a,b){ const A=sgTok(a),B=sgTok(b); if(!A.length||!B.length) return false; if(A.join(" ")===B.join(" ")) return true; const [x,y]=A.length<=B.length?[A,B]:[B,A]; return x.length>=2&&x[0]===y[0]&&x.every(t=>y.includes(t)); }
+function sgFindT(name,did){ if(!name) return null; const ts=allTeachers(true).filter(t=>sgSame(t.name,name)); if(ts.length<=1) return ts[0]||null; return ts.find(t=>t.deptId===did)||ts.find(t=>normAr(t.name)===normAr(name))||null; }
+function visitorTid(v){ if(v.visitorTid) return v.visitorTid; const nm=v.visitorName||""; let us=[]; try{ us=users()||[]; }catch(_){ }
+  let u=v.recordedBy&&us.find(x=>x.key===v.recordedBy); if(u&&!sgSame(u.name,nm)) u=null; if(!u) u=us.find(x=>x.name&&sgSame(x.name,nm)&&x.teacherId);
+  if(u&&u.teacherId) return u.teacherId; const t=sgFindT(nm,v.visitorRole==="coord"?v.deptId:""); return t?t.id:""; }
 function sgScore(a,b){ const A=sgTok(a),B=sgTok(b); if(!A.length||!B.length) return 0; let m=0; A.forEach(t=>{ if(B.includes(t)) m++; }); let s=m/A.length; if(A[0]!==B[0]) s-=0.5; return s; }
 function sgBest(name,list){ let best=null,bs=0; list.forEach(t=>{ const s=Math.max(sgScore(name,t.name),sgScore(t.name,name)*0.9); if(s>bs){ bs=s; best=t; } }); return bs>=0.6?best:null; }
 function tsigFind(tid,name,did){ const M=TSIG(); const L=(did&&M[did]?[M[did]]:[]).concat(Object.values(M));
   if(tid) for(const m of L) if(m[tid]&&m[tid].img) return m[tid].img;
   if(name){ const nn=normAr(name); for(const m of L) for(const k in m){ const e=m[k]; if(e&&e.img&&e.n&&normAr(e.n)===nn) return e.img; }
-    for(const m of L) for(const k in m){ const e=m[k]; if(e&&e.img&&e.n&&sgScore(e.n,name)>=0.99&&sgScore(name,e.n)>=0.66) return e.img; } }
+    for(const m of L) for(const k in m){ const e=m[k]; if(e&&e.img&&((e.n&&sgSame(e.n,name))||(e.src&&sgSame(e.src,name)))) return e.img; } }
   return ""; }
 function sigShow(){ return Object.assign({t:"always",v:true},S.cfg.sigShow||{}); }
 function teacherSigImg(v){ const o=sigShow(); if(o.t==="off") return ""; if(o.t==="ack"&&!v.ack) return ""; const t=T(v.teacherId)||{}; return tsigFind(v.teacherId,t.name,v.deptId||t.deptId); }
-function visitorSigImg(v){ if(!sigShow().v||!v.visitorName) return ""; const nm=v.visitorName; let im=tsigFind("",nm,v.deptId); if(im) return im; const sg=S.cfg.sigs||{};
+function visitorSigImg(v){ return sigShow().v?visitorSigRaw(v):""; }
+function visitorSigRaw(v){ if(!v.visitorName) return ""; const nm=v.visitorName; let im=tsigFind(visitorTid(v),nm,v.deptId); if(im) return im; const sg=S.cfg.sigs||{};
   if(v.visitorRole==="principal"&&sg.prin&&(!S.cfg.principal||!S.cfg.principal.name||normAr(S.cfg.principal.name)===normAr(nm)||nameMatch(S.cfg.principal.name,nm))) return sg.prin;
   if(v.visitorRole==="deputy"&&sg.dep){ const d=sigDeputy(); if(!d.name||normAr(d.name)===normAr(nm)||nameMatch(d.name,nm)) return sg.dep; } return ""; }
 const sigImgTag = (src,h)=>src?`<img src="${src}" alt="التوقيع" style="max-height:${h||42}px;max-width:170px;display:block;margin:0 auto">`:"";
@@ -2988,9 +2995,15 @@ function sigsView(){ const ds=S.cfg.depts||[]; if(!ds.length) return `<div class
   if(!SGD||!ds.some(d=>d.id===SGD)) SGD=ds[0].id; const d=ds.find(x=>x.id===SGD); const M=TSIG(); const m=M[d.id]||{}; const o=sigShow();
   const cnt=dd=>{ const mm=M[dd.id]||{}; return dd.teachers.filter(t=>tsigFind(t.id,t.name,dd.id)).length; };
   const extra=Object.entries(m).filter(([k,e])=>!d.teachers.some(t=>t.id===k));
+  const vs=VIS().filter(v=>v.status!=="planned"); const miss={}; let mt=0, mv=0; const add=(n,w)=>{ const k=(n||"؟")+"|"+w; miss[k]=(miss[k]||0)+1; };
+  vs.forEach(v=>{ const t=T(v.teacherId)||{}; if(!tsigFind(v.teacherId,t.name,v.deptId||t.deptId)){ mt++; add(t.name,"معلم"); } if(v.visitorRole!=="sup"&&!visitorSigRaw(v)){ mv++; add(v.visitorName,"زائر – "+(ROLES[v.visitorRole]||"")); } });
+  const missL=Object.entries(miss).sort((a,b)=>b[1]-a[1]);
   return `<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px"><div><h3 style="margin:0">توقيعات المعلمين في استمارات الزيارات</h3><p class="muted small" style="margin:4px 0 0">ارفع لكل قسم ملف Word فيه جدول (الاسم + التوقيع) كما في كشف الحضور، أو صورة توقيع لكل معلم. يظهر توقيع المعلم وتوقيع الزائر تلقائيًا في الاستمارة الرسمية وملفات PDF وWord.</p></div></div>
    <div class="row" style="gap:18px;margin-top:10px;flex-wrap:wrap"><label class="f" style="min-width:260px">توقيع المعلم في الاستمارة<select id="sg-st"><option value="always" ${o.t==="always"?"selected":""}>يظهر دائمًا</option><option value="ack" ${o.t==="ack"?"selected":""}>بعد إقرار المعلم بالاطلاع فقط</option><option value="off" ${o.t==="off"?"selected":""}>لا يظهر</option></select></label>
-    <label class="row" style="gap:6px;margin-top:18px"><input type="checkbox" id="sg-sv" ${o.v?"checked":""} style="width:auto"> إظهار توقيع الزائر (المنسق/الزميل من ملفات الأقسام، والمدير والنائب من توقيعات الاعتماد)</label></div></div>
+    <label class="row" style="gap:6px;margin-top:18px"><input type="checkbox" id="sg-sv" ${o.v?"checked":""} style="width:auto"> إظهار توقيع الزائر (المنسق/الزميل من ملفات الأقسام، والمدير والنائب من توقيعات الاعتماد)</label></div>
+   ${vs.length&&!missL.length?`<p class="small" style="margin-top:10px;color:var(--l1)">✔ جميع زيارات العام (${vs.length}) فيها توقيع المعلم والزائر.</p>`:""}<details style="margin-top:10px" ${missL.length?"":"hidden"}><summary class="small"><b>فحص زيارات العام:</b> ${vs.length} زيارة · بلا توقيع معلم <b class="num">${mt}</b> · بلا توقيع زائر <b class="num">${mv}</b> — اضغط لعرض الأسماء الناقصة</summary>
+    <div class="tbl-wrap" style="margin-top:6px;max-height:300px;overflow:auto"><table><thead><tr><th>الاسم</th><th>الصفة</th><th class="c">عدد الزيارات</th></tr></thead><tbody>${missL.map(([k,n])=>{ const [a,b]=k.split("|"); return `<tr><td>${esc(a)}</td><td class="small">${esc(b)}</td><td class="c num">${n}</td></tr>`; }).join("")}</tbody></table></div>
+    <p class="small muted">ارفع توقيع كل اسم من قسمه. الموجّه التربوي لا يُحسب. توقيع المدير ونائب المدير يُرفع من «توقيعات اعتماد التقارير» في الكادر.</p></details></div>
   <div class="card" style="margin-top:14px"><div class="pill-tabs" style="margin-bottom:10px">${ds.map(x=>`<button data-sgd="${x.id}" aria-pressed="${x.id===d.id}">${esc(x.name)} <span class="num small">${cnt(x)}/${x.teachers.length}</span></button>`).join("")}</div>
    <div class="row" style="justify-content:space-between;gap:10px"><h3 style="margin:0">قسم ${esc(d.name)}</h3><div class="row" style="gap:6px"><label class="btn pri" style="cursor:pointer">رفع ملف توقيعات القسم (Word)<input type="file" id="sg-doc" accept=".docx" hidden></label>${Object.keys(m).length?`<button class="btn danger" id="sg-clr">مسح توقيعات القسم</button>`:""}</div></div>
    <div class="tbl-wrap" style="margin-top:10px"><table><thead><tr><th>المعلم</th><th class="c">التوقيع</th><th></th></tr></thead><tbody>
