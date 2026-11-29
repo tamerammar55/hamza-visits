@@ -1749,6 +1749,7 @@ async function buildZip(){
 function sigDeputy(){ const d=S.cfg.deputies||[]; return d[+(S.cfg.signDep||0)]||d[0]||{}; }
 const SIG_LEAD = ()=>{ const sg=S.cfg.sigs||{}; return [{role:"نائب المدير للشؤون الأكاديمية",name:sigDeputy().name,img:sg.dep},{role:"مدير المدرسة",name:S.cfg.principal.name,img:sg.prin}]; };
 function sigBlock(people,title){ const sg=S.cfg.sigs||{}; const w=Math.floor(100/people.length);
+  people=people.map(p=>p.img||!p.name?p:Object.assign({},p,{img:personSig(p)}));
   return `<!--SIG--><div class="pdf-keep sig-blk" style="margin-top:18px">${title?`<div style="font-weight:bold;color:${OFF.maroon};margin-bottom:4px">${title}</div>`:""}<table width="100%" style="border-collapse:collapse;table-layout:fixed"><tr>${people.map(p=>`${TH("text-align:center;width:"+w+"%")}${esc(p.role)}</th>`).join("")}</tr>
    <tr>${people.map(p=>`${TD("text-align:center;height:66px;vertical-align:middle")}${p.img?`<img src="${p.img}" style="max-height:58px;max-width:160px">`:`<span style="color:#bbb;font-size:10px">التوقيع</span>`}</td>`).join("")}</tr>
    <tr>${people.map(p=>`${TD("text-align:center;font-size:11.5px;font-weight:bold")}${esc(p.name||"")}</td>`).join("")}</tr></table>
@@ -1781,7 +1782,7 @@ function teacherReport(tid){
    ${secTitle("خطة التطوير المهني ومتابعة التوصيات")}
    <table width="100%" style="border-collapse:collapse"><tr>${TH()}الإجراء</th>${TH()}المؤشر</th>${TH()}الموعد</th>${TH()}المتابعة في زيارة لاحقة</th>${TH()}تقدّم المعلم</th>${TH()}الحالة</th></tr>
    ${pds.map(p=>`<tr>${TD("font-size:11px")}${p.priority?"<b>[أولوية]</b> ":""}${esc(p.text)}</td>${TD("font-size:10.5px")}${p.ind!=null&&IND[p.ind]?`${p.ind+1}. ${esc(IND[p.ind].t)}`:"—"}</td>${TD()}<span dir="ltr">${fmtD(p.due)}</span></td>${TD("font-size:10.5px")}${p.follow?esc(FOLLOW[p.follow]):"—"}</td>${TD("font-size:10.5px")}${esc(p.progress||"")}</td>${TD("font-weight:bold")}${PD_ST[p.status]||""}</td></tr>`).join("")||`<tr>${TD()}لا توجد إجراءات</td></tr>`}</table>
-   ${sigBlock([{role:"المعلّم",name:t.name},{role:"منسق القسم",name:c.name||""},...SIG_LEAD()])}`);
+   ${sigBlock([{role:"المعلّم",name:t.name,tid:t.id,did:t.deptId},{role:"منسق القسم",name:c.name||"",tid:c.id||"",did:t.deptId},...SIG_LEAD()])}`);
   return [head,matrix,sn].filter(Boolean);
 }
 async function downloadTeacherReport(tid){
@@ -2476,7 +2477,7 @@ function scorecardHTML(tid){
    <table width="100%" style="border-collapse:collapse"><tr>${TH()}#</th>${TH()}الهدف (المؤشر)</th>${TH("text-align:center")}الحالي</th>${TH("text-align:center")}المستهدف</th>${TH()}الإجراء المقترح</th></tr>
    ${goals.length?goals.map((g,i)=>`<tr>${TD("text-align:center")}${i+1}</td>${TD()}${g.x.i+1}. ${esc(g.x.t)}</td>${pcell(g.from)}${TD("text-align:center;font-weight:bold")}${g.to}%</td>${TD("font-size:10.5px")}${esc(g.x.r3||"")}</td></tr>`).join(""):`<tr>${TD()}لا توجد احتياجات بارزة؛ يُقترح هدف للتميّز والتأثير في الزملاء (درس نموذجي أو قيادة مجتمع تعلّم).</td></tr>`}</table>
    <p style="font-size:11px;margin:6px 0 0">إجراءات التطوير هذا العام: <b>${sc.pds.length}</b> إجراءً، أُنجز منها <b>${sc.pdDone}</b> (${pct(sc.pd)}).</p>
-   ${sigBlock([{role:"المعلّم",name:t.name},{role:"منسق القسم",name:c.name||""},...SIG_LEAD()])}`)];
+   ${sigBlock([{role:"المعلّم",name:t.name,tid:t.id,did:t.deptId},{role:"منسق القسم",name:c.name||"",tid:c.id||"",did:t.deptId},...SIG_LEAD()])}`)];
 }
 async function downloadScorecard(tid){ const t=T(tid)||{}; const b=busy("إنشاء بطاقة الأداء السنوية");
   try{ const pdf=await htmlListToPdf(scorecardHTML(tid),`Annual scorecard - ${S.year}`); await saveFile(`بطاقة-الأداء-${fsafe(t.name).replace(/\s+/g,"-")}-${S.year.replace("/","-")}.pdf`,pdf.output("blob"),"application/pdf"); logAct("بطاقة أداء سنوية",t.name); }
@@ -2945,6 +2946,7 @@ function tsigFind(tid,name,did){ const M=TSIG(); const L=(did&&M[did]?[M[did]]:[
   if(name){ const nn=normAr(name); for(const m of L) for(const k in m){ const e=m[k]; if(e&&e.img&&e.n&&normAr(e.n)===nn) return e.img; }
     for(const m of L) for(const k in m){ const e=m[k]; if(e&&e.img&&((e.n&&sgSame(e.n,name))||(e.src&&sgSame(e.src,name)))) return e.img; } }
   return ""; }
+function personSig(p){ try{ let tid=p.tid||""; if(!tid||!tsigFind(tid,"",p.did)){ const t=sgFindT(p.name,p.did); if(t) tid=t.id; } return tsigFind(tid,p.name,p.did); }catch(_){ return ""; } }
 function sigShow(){ return Object.assign({t:"always",v:true},S.cfg.sigShow||{}); }
 function teacherSigImg(v){ const o=sigShow(); if(o.t==="off") return ""; if(o.t==="ack"&&!v.ack) return ""; const t=T(v.teacherId)||{}; return tsigFind(v.teacherId,t.name,v.deptId||t.deptId); }
 function visitorSigImg(v){ return sigShow().v?visitorSigRaw(v):""; }
