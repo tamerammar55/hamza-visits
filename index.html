@@ -334,6 +334,8 @@ div.f{display:flex;flex-direction:column;gap:4px;font-size:.82rem;font-weight:60
 .lgx-legal{text-align:center;font-size:.78rem;color:var(--ink-2);margin:14px 0 0}
 .lgx-roles{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media (max-width:900px){.lgx{grid-template-columns:1fr}.lgx-hero{padding:22px 20px;gap:14px}.lgx-copy p,.lgx-foot{display:none}.lgx-copy h1{font-size:1.6rem;margin:0 0 10px}.lgx-side{padding:18px 14px 30px;place-items:start center}.lgx-card{padding:22px 18px}.lgx-roles{grid-template-columns:1fr}}
+.ind.miss{outline:2.5px solid var(--l4);outline-offset:3px;border-radius:12px;animation:missb 1.2s ease 2}@keyframes missb{50%{outline-color:transparent}}
+.ind.miss .ind-t::after{content:"لم يُقيَّم";margin-inline-start:8px;font-size:11px;font-weight:700;color:var(--l4);background:#fbe9e7;border-radius:8px;padding:1px 8px;white-space:nowrap;display:inline-block}
 </style>
 <style id="ui-2026">
 /* =====================================================================
@@ -1035,7 +1037,9 @@ function pwDialog(forced){ const u=S.user;
 }
 function doLogout(){ if(S.view==="form"&&F&&F._dirty){confirmBox("ستفقد التعديلات غير المحفوظة. خروج؟",()=>{F=null;doLogout()},"خروج");return;} logAct("تسجيل خروج",""); CAL.open=null; S.user=null; lsSet("hamza-sess",null); if(S.mode==="fb"){ FB.auth.signOut(); return; } render(); }
 function updateMast(){}
-function go(view,arg){ if(view==="form"&&RO()){ toast("هذا العام مؤرشف للاطلاع فقط؛ بدّل إلى العام الحالي لتسجيل زيارة"); return; } if(S.view==="form"&&view!=="form"&&F&&F._dirty){ confirmBox("لديك تعديلات غير محفوظة في الاستمارة. هل تريد المغادرة دون حفظ؟",()=>{F=null;go(view,arg)},"مغادرة"); return; } if(view!=="form") F=null; if(view==="calib"&&S.view!=="calib") CAL.open=null; S.view=view; S.arg=arg||null; lsSet("hamza-sess",{key:S.user.key,view}); render(); window.scrollTo(0,0); }
+function go(view,arg){ if(view==="form"&&RO()){ toast("هذا العام مؤرشف للاطلاع فقط؛ بدّل إلى العام الحالي لتسجيل زيارة"); return; } if(S.view==="form"&&view!=="form"&&F&&F._dirty){ try{ readForm(); }catch(_){ } const bl=F.teacherId?blankInds():[];
+    if(bl.length){ blankGuard(bl,{title:"لا يمكن مغادرة الزيارة",leave:()=>{F=null;go(view,arg)},goLabel:"وضع «لم يتم القياس» وحفظ ثم المغادرة",go:async()=>{ await saveForm(false,true); if(F&&!F._dirty){ F=null; go(view,arg); } }}); return; }
+    confirmBox("لديك تعديلات غير محفوظة في الاستمارة. هل تريد المغادرة دون حفظ؟",()=>{F=null;go(view,arg)},"مغادرة"); return; } if(view!=="form") F=null; if(view==="calib"&&S.view!=="calib") CAL.open=null; S.view=view; S.arg=arg||null; lsSet("hamza-sess",{key:S.user.key,view}); render(); window.scrollTo(0,0); }
 function render(){
   killCharts();
   const app=$("#app");
@@ -1382,6 +1386,7 @@ function bindForm(){
   bindCommon(); refreshSum();
   const rerenderKeep=()=>{ const y=window.scrollY; readForm(); render(); window.scrollTo(0,y); };
   $("#main").addEventListener("input",()=>{F._dirty=true;},{passive:true});
+  $("#main").addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest(".lvb"); if(b){ const r=b.closest(".ind"); if(r) r.classList.remove("miss"); } },true);
   $("#f-role").onchange=()=>{ readForm(); const r=F.visitorRole; F.visitorName = (r===ownVR())?S.user.name:(r==="sup"?(D(F.deptId)||{supervisor:{}}).supervisor.name||"":r==="coord"?((coordOf(D(F.deptId))||{}).name||""):""); if(r==="peer") F.purpose="peer"; F._dirty=true; rerenderKeep(); };
   const clSync=()=>{ const e=$("#f-clink"); if(!e) return; const m=classLink(g2("f-teacher"),g2("f-section"))||{}; if(!e.dataset.typed){ e.value=m.l||""; $("#f-clsrc").textContent=m.l?"(من ملف روابط الصفوف)":""; } $("#f-clbtn").innerHTML=linkBtns(e.value,m.l===e.value.trim()?m.a:"",1); };
   const g2=id=>{ const e=$("#"+id); return e?e.value:""; };
@@ -1409,10 +1414,23 @@ function lvClick(b){
   F._dirty=true; const el=$("#ind-"+i); const tmp=document.createElement("div"); tmp.innerHTML=indRow(x); el.replaceWith(tmp.firstElementChild); bindIndRow(i); refreshSum(); updateActionPick();
 }
 function updateActionPick(){ const s=$("#f-actionPick"); if(!s) return; s.innerHTML=`<option value="">— اختر من التوصيات أو اكتب أدناه —</option>`+IND.filter(x=>{const l=(F.ratings[x.i]||{}).l;return l>=2&&l<=4}).map(x=>`<option value="${x.i}">${x.i+1}. ${esc(x.t)}</option>`).join(""); }
-async function saveForm(close){
+/* ============ منع الحفظ/الاعتماد/المغادرة مع وجود بنود غير مقيَّمة ============ */
+function blankInds(){ if(!F) return []; return INDV(F).filter(x=>{ const r=(F.ratings||{})[x.i]; return !r||r.l==null||r.l===""; }); }
+function markBlank(bl){ $$(".ind.miss").forEach(e=>e.classList.remove("miss")); bl.forEach(x=>{ const e=$("#ind-"+x.i); if(e){ e.classList.add("miss"); const d=e.closest("details"); if(d) d.open=true; } });
+  const f=bl[0]&&$("#ind-"+bl[0].i); if(f){ f.scrollIntoView({behavior:"smooth",block:"center"}); } }
+function fillNA(bl){ F.ratings=F.ratings||{}; bl.forEach(x=>{ F.ratings[x.i]=Object.assign({},F.ratings[x.i]||{},{l:0}); }); F._dirty=true; }
+function blankGuard(bl,{title,go:goOn,goLabel,leave}){
+  modal(title||"توجد بنود لم يتم تقييمها",`<p>لم يُختر مستوى لـ <b class="num">${bl.length}</b> من بنود الاستمارة (${INDV(F).length} بندًا). لا يمكن ${leave?"مغادرة الزيارة":"حفظ الزيارة أو اعتمادها"} قبل تقييم كل البنود.</p>
+   <div style="max-height:34vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:8px 0"><ul class="list-plain small" style="margin:0">${bl.map(x=>`<li style="padding:3px 0"><b class="num">${x.i+1}.</b> ${esc(x.t)}</li>`).join("")}</ul></div>
+   <p class="small muted">اختر «مراجعة البنود» لتقييمها، أو اعتبرها «لم يتم القياس» فلا تدخل في حساب النسبة.</p>`,
+   [{t:"مراجعة البنود",cls:"pri",fn:()=>{ setTimeout(()=>markBlank(bl),60); }},
+    {t:goLabel||"وضع «لم يتم القياس» للبنود الفارغة",fn:async()=>{ fillNA(bl); await goOn(); }},
+    ...(leave?[{t:"مغادرة دون حفظ",cls:"danger",fn:()=>{ leave(); }}]:[])]); }
+async function saveForm(close,skipBlank){
   readForm();
   if(!F.teacherId){ toast("اختر المعلم أولًا"); $("#f-teacher").focus(); return; }
   if(!F.date){ toast("أدخل تاريخ الزيارة"); return; }
+  if(!skipBlank){ const bl=blankInds(); if(bl.length){ blankGuard(bl,{go:()=>saveForm(close,true),goLabel:`وضع «لم يتم القياس» ثم ${close?"الاعتماد":"الحفظ"}`}); return; } }
   if(close){
     const s=scoreOf(F);
     if(F.purpose!=="peer"&&!s.n){ toast("قدّر مؤشرًا واحدًا على الأقل قبل الاعتماد"); return; }
@@ -1691,7 +1709,7 @@ function exportView(){
     <p class="muted small" style="margin:8px 0 0">يُنشأ الملف داخل المتصفح؛ قد يستغرق دقيقة للملفات الكبيرة.</p></div>
   </div>
   <div class="card" style="margin-top:14px;border-color:var(--gold)"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>تصدير الزيارات في مجلدات (ملف مضغوط ZIP)</h3><p class="muted small" style="margin:2px 0 0">كل زيارة في ملف PDF مستقل، داخل مجلدات منظمة حسب القسم والزائر والمعلم، وفق النطاق المحدد أعلاه وصلاحياتك.</p></div></div>
-   <div class="fields" style="margin-top:10px"><label class="f">ترتيب المجلدات<select id="ex-struct">${[["dvt","القسم ← نوع الزائر ← المعلم"],["dtv","القسم ← المعلم ← نوع الزائر"],["vdt","نوع الزائر ← القسم ← المعلم"],["tv","المعلم ← نوع الزائر (دون مجلد القسم)"]].map(([k,t])=>`<option value="${k}" ${EX.struct===k?"selected":""}>${t}</option>`).join("")}</select></label>
+   <div class="fields" style="margin-top:10px"><label class="f">ترتيب المجلدات<select id="ex-struct">${[["dvt","القسم ← نوع الزائر ← المعلم"],["dtv","القسم ← المعلم ← نوع الزائر"],["vdt","نوع الزائر ← القسم ← المعلم"],["dpt","القسم ← نوع الزيارة ← المعلم"],["dvpt","القسم ← نوع الزائر ← نوع الزيارة ← المعلم"],["pdt","نوع الزيارة ← القسم ← المعلم"],["tv","المعلم ← نوع الزائر (دون مجلد القسم)"]].map(([k,t])=>`<option value="${k}" ${EX.struct===k?"selected":""}>${t}</option>`).join("")}</select></label>
    <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ex-zstats" ${EX.zstats?"checked":""} style="width:auto"> إضافة التقرير الإحصائي وفهرس CSV في جذر الملف</label></div>
    <pre class="small" dir="rtl" style="background:var(--surface-2);padding:10px 12px;border-radius:8px;margin:10px 0;white-space:pre-wrap;font-family:inherit">${esc(zipPreview(vs))}</pre>
    <button class="btn pri" id="ex-zip" ${vs.length?"":"disabled"}>تنزيل الملف المضغوط (${vs.length} ملف PDF)</button></div>`;
@@ -1725,9 +1743,11 @@ async function buildBundle(statsOnly){
 const fsafe=x=>String(x||"").replace(/[\\/:*?"<>|\u0000-\u001f]+/g,"-").replace(/\s+/g," ").trim().slice(0,80)||"بدون-اسم";
 const ROLE_DIR=r=>`${(ROLE_ORDER[r]??8)+1}-${ROLES[r]}`;
 const DEPT_DIR=id=>{ const i=S.cfg.depts.findIndex(d=>d.id===id); return `${String(i+1).padStart(2,"0")}-${fsafe((D(id)||{}).name)}`; };
-function zipPath(v){ const t=T(v.teacherId)||{}; const tn=fsafe(t.name), dd=DEPT_DIR(v.deptId), rd=ROLE_DIR(v.visitorRole);
-  const parts={dvt:[dd,rd,tn],dtv:[dd,tn,rd],vdt:[rd,dd,tn],tv:[tn,rd]}[EX.struct]||[dd,rd,tn];
-  const file=`${v.date}_الزيارة-${ordOf(v)}_${fsafe(v.visitorName)}_${visitRef(v)}.pdf`;
+const PURP_SHORT=k=>String(PURPOSES[k]||PURPOSES.eval||"").split(/\s[–(-]/)[0].trim();
+const PURP_DIR=v=>fsafe("زيارة "+PURP_SHORT(v.purpose||"eval"));
+function zipPath(v){ const t=T(v.teacherId)||{}; const tn=fsafe(t.name), dd=DEPT_DIR(v.deptId), rd=ROLE_DIR(v.visitorRole), pd=PURP_DIR(v);
+  const parts={dvt:[dd,rd,tn],dtv:[dd,tn,rd],vdt:[rd,dd,tn],dpt:[dd,pd,tn],dvpt:[dd,rd,pd,tn],pdt:[pd,dd,tn],tv:[tn,rd]}[EX.struct]||[dd,rd,tn];
+  const file=`${v.date}_الزيارة-${ordOf(v)}_${pd}_${fsafe(v.visitorName)}_${visitRef(v)}.pdf`;
   return [`زيارات-${S.year.replace("/","-")}`,...parts,file].join("/"); }
 function zipPreview(vs){ if(!vs.length) return "لا توجد زيارات في النطاق."; const tree={}; vs.forEach(v=>{ const p=zipPath(v).split("/"); let n=tree; p.slice(0,-1).forEach(x=>{ n=n[x]=n[x]||{}; }); n.__c=(n.__c||0)+1; });
   const out=[]; const walk=(n,d)=>{ Object.keys(n).filter(k=>k!=="__c").sort().forEach((k,i)=>{ if(out.length>14) return; out.push(`${"    ".repeat(d)}📁 ${k}${n[k].__c?`  (${n[k].__c} ملف)`:""}`); walk(n[k],d+1); }); }; walk(tree,0);
@@ -2445,7 +2465,8 @@ function bindImpact(){
 }
 
 /* ============ بطاقة الأداء السنوية ============ */
-const SC_DEF={practice:50,results:30,pd:20};
+const SC_DEF={practice:60,results:40};
+function scW(){ const c=S.cfg.scw||{}; let p=+c.practice, r=+c.results; if(c.pd!=null||!(p>=0)||!(r>=0)||p+r<=0){ p=SC_DEF.practice; r=SC_DEF.results; } const P=Math.round(p/(p+r)*100); return {practice:P,results:100-P}; }
 const EV_SRC={practice:"نسبة الممارسات الصفية في الزيارات",assess:"مجال التقويم والتغذية الراجعة في الزيارات",pd:"إنجاز إجراءات خطة التطوير المهني",supervision:"اكتمال دورة الإشراف (لقاء تغذية راجعة + إرسال + اطلاع المعلم)",results:"تحصيل الطلاب في شعب المعلم",calib:"اتفاق الزائرين في جلسات المعايرة (مستوى المدرسة)"};
 const QNSA_DEF=[{std:"التعليم والتعلم – جودة الممارسات الصفية",src:"practice"},{std:"التعليم والتعلم – التقويم والتغذية الراجعة",src:"assess"},{std:"التطوير المهني للعاملين",src:"pd"},{std:"القيادة – الإشراف التربوي والمتابعة",src:"supervision"},{std:"تحصيل الطلاب وتقدمهم",src:"results"}];
 const latestAssess=()=>{ const l=ASSESS.filter(a=>resultsOf(a).length); return l[l.length-1]||null; };
@@ -2454,7 +2475,7 @@ function teacherScore(tid){
   const as=latestAssess(); const res=as?teacherResult(tid,as):null;
   const pds=PDS().filter(p=>p.teacherId===tid&&p.type==="ind"); const pdDone=pds.filter(p=>p.status==="done"||p.status==="verified").length; const pd=pds.length?pdDone/pds.length*100:null;
   const sup=vs.length?vs.reduce((a,v)=>a+((v.conf&&v.conf.date?1:0)+(v.status==="sent"?1:0)+(v.ack?1:0))/3,0)/vs.length*100:null;
-  const W=Object.assign({},SC_DEF,S.cfg.scw||{}); const comp={practice,results:res?res.avg:null,pd};
+  const W=scW(); const comp={practice,results:res?res.avg:null};
   let tw=0,sum=0; Object.entries(comp).forEach(([k,v])=>{ if(v!=null&&W[k]>0){ tw+=W[k]; sum+=v*W[k]; } }); const index=tw?sum/tw:null;
   return {vs,practice,res,as,pds,pdDone,pd,sup,assess:domAvg(vs,2),W,comp,index,calib:calibSchool().agree};
 }
@@ -2462,7 +2483,7 @@ function growthGoals(vs){ return IND.map(x=>({x,a:indAvg(vs,x.i),...needRate(vs,
 function evValue(src,sc){ return {practice:sc.practice,assess:sc.assess,pd:sc.pd,supervision:sc.sup,results:sc.res?sc.res.avg:null,calib:sc.calib}[src]; }
 function scorecardHTML(tid){
   const t=T(tid)||{}; const sc=teacherScore(tid); const c=coordOf(D(t.deptId))||{}; const lg=S.cfg.logo||SCHOOL_LOGO; const goals=growthGoals(sc.vs); const qn=S.cfg.qnsa||QNSA_DEF;
-  const comps=[["practice","الممارسات الصفية (الزيارات)"],["results",`تحصيل الطلاب${sc.as?` – ${sc.as}`:""}`],["pd","إنجاز خطة التطوير المهني"]];
+  const comps=[["practice","الممارسات الصفية (الزيارات)"],["results",`تحصيل الطلاب${sc.as?` – ${sc.as}`:""}`],];
   return [wrapR(`${docHead()}
    <div style="text-align:center;margin:10px 0 6px"><div style="font-size:22px;font-weight:bold;color:${OFF.maroon}">بطاقة الأداء السنوية للمعلّم</div><div style="font-size:12px;color:${OFF.gray}">العام الأكاديمي <span dir="ltr">${esc(S.year)}</span> · صدرت في <span dir="ltr">${fmtD(today())}</span></div></div>
    <table width="100%" style="border-collapse:collapse"><tr>${TH()}المعلّم</th>${TD("font-weight:bold;font-size:13px")}${esc(t.name||"")}</td>${TH()}القسم</th>${TD()}${esc(t.dept||"")}</td>${TH()}منسق القسم</th>${TD()}${esc(c.name||"—")}</td></tr></table>
@@ -2485,7 +2506,7 @@ async function downloadScorecard(tid){ const t=T(tid)||{}; const b=busy("إنش�
 function cardMail(tid){ const t=T(tid)||{}; const c=coordOf(D(t.deptId))||{}; const sc=teacherScore(tid); const goals=growthGoals(sc.vs);
   const subject=`بطاقة الأداء السنوية – ${t.name} – ${S.year}`;
   const html=mailWrap("بطاقة الأداء السنوية للمعلّم",`<p>السلام عليكم ورحمة الله وبركاته،<br>الأستاذ/ <b>${esc(t.name||"")}</b> المحترم،</p><p>نرفق لكم بطاقة الأداء السنوية للعام الأكاديمي <span dir="ltr">${esc(S.year)}</span> (ملف PDF مرفق)، وفيما يلي ملخصها:</p>
-   <table style="border-collapse:collapse;width:100%;font-size:14px">${[["المؤشر المركّب (استرشادي)",`${fix1(sc.index)} – ${labelOf(sc.index).t}`],["الممارسات الصفية (الزيارات)",fix1(sc.practice)],["تحصيل الطلاب"+(sc.as?` – ${sc.as}`:""),sc.res?fix1(sc.res.avg):"—"],["إنجاز خطة التطوير المهني",`${fix1(sc.pd)} (${sc.pdDone} من ${sc.pds.length})`],["عدد الزيارات المعتمدة",String(sc.vs.length)]].map(([k,v])=>`<tr><td style="background:${OFF.pink};padding:5px 8px;border:1px solid #d8c4c3;width:45%"><b>${k}</b></td><td style="padding:5px 8px;border:1px solid #d8c4c3">${v}</td></tr>`).join("")}</table>
+   <table style="border-collapse:collapse;width:100%;font-size:14px">${[["المؤشر المركّب (استرشادي)",`${fix1(sc.index)} – ${labelOf(sc.index).t}`],["الممارسات الصفية (الزيارات)",fix1(sc.practice)],["تحصيل الطلاب"+(sc.as?` – ${sc.as}`:""),sc.res?fix1(sc.res.avg):"—"],["عدد الزيارات المعتمدة",String(sc.vs.length)]].map(([k,v])=>`<tr><td style="background:${OFF.pink};padding:5px 8px;border:1px solid #d8c4c3;width:45%"><b>${k}</b></td><td style="padding:5px 8px;border:1px solid #d8c4c3">${v}</td></tr>`).join("")}</table>
    ${goals.length?`<p style="margin:12px 0 2px"><b>أهداف النمو المقترحة للعام القادم:</b></p><ul style="margin:0;padding-right:20px">${goals.map(g=>`<li>${esc(g.x.t)}: من ${fix1(g.from)} إلى ${g.to}%</li>`).join("")}</ul>`:""}
    <p style="margin-top:12px">نأمل الاطلاع عليها ومناقشتها في لقاء التخطيط للنمو المهني، مع خالص الشكر على جهودكم.</p><p>مع خالص التقدير،<br><b>${esc(S.user.name)}</b><br>${esc(roleLabel(S.user))} – ${esc(S.cfg.school)}</p>`);
   const text=`الأستاذ/ ${t.name} المحترم،\nنرفق لكم بطاقة الأداء السنوية للعام ${S.year}.\nالمؤشر المركّب: ${fix1(sc.index)} – ${labelOf(sc.index).t}\nالممارسات الصفية: ${fix1(sc.practice)}\nمع التقدير،\n${S.user.name}`;
@@ -2517,16 +2538,16 @@ async function scorecardsZip(){
 function scorecardCard(tid){ const sc=teacherScore(tid);
   return `<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h3>بطاقة الأداء السنوية</h3>${((S.cfg.cardSent||{})[S.year+"|"+tid])?`<span class="small muted">أُرسلت للمعلم ${fmtD(S.cfg.cardSent[S.year+"|"+tid].slice(0,10))}</span>`:""}</div><div class="row">${S.user.role!=="teacher"&&can("visit.send")?`<button class="btn sm gold" id="t-cardmail">إرسال البطاقة بالبريد</button>`:""}<button class="btn sm pri" id="t-card">تنزيل البطاقة PDF</button></div></div>
    <div class="row" style="margin-top:8px;gap:18px;align-items:center"><div><div class="muted small">المؤشر المركّب (استرشادي)</div><div class="big-score num" style="color:var(--${["na","l1","l2","l3","l4"][labelOf(sc.index).c]})">${fix1(sc.index)}</div><span class="lv ${lvColor(sc.index)}">${esc(labelOf(sc.index).t)}</span></div>
-   <div style="flex:1;min-width:240px" class="grid">${[["الممارسات الصفية",sc.practice,sc.W.practice],["تحصيل الطلاب"+(sc.as?` (${sc.as})`:""),sc.res?sc.res.avg:null,sc.W.results],["خطة التطوير المهني",sc.pd,sc.W.pd],["اكتمال دورة الإشراف",sc.sup,null]].map(([l,v,w])=>`<div><div class="row small" style="justify-content:space-between"><span>${l}${w!=null?` <span class="muted">· وزن ${w}%</span>`:""}</span><b class="num">${fix1(v)}</b></div><div class="bar ${v==null?"":v>=S.cfg.th[1]?"ok":v>=S.cfg.th[2]?"mid":"low"}"><i style="width:${v||0}%"></i></div></div>`).join("")}</div></div></div>`; }
+   <div style="flex:1;min-width:240px" class="grid">${[["الممارسات الصفية",sc.practice,sc.W.practice],["تحصيل الطلاب"+(sc.as?` (${sc.as})`:""),sc.res?sc.res.avg:null,sc.W.results],["اكتمال دورة الإشراف",sc.sup,null]].map(([l,v,w])=>`<div><div class="row small" style="justify-content:space-between"><span>${l}${w!=null?` <span class="muted">· وزن ${w}%</span>`:""}</span><b class="num">${fix1(v)}</b></div><div class="bar ${v==null?"":v>=S.cfg.th[1]?"ok":v>=S.cfg.th[2]?"mid":"low"}"><i style="width:${v||0}%"></i></div></div>`).join("")}</div></div></div>`; }
 /* إعدادات البطاقة وأدلة الاعتماد */
-function scoreSettingsView(){ const W=Object.assign({},SC_DEF,S.cfg.scw||{}); const qn=S.cfg.qnsa||QNSA_DEF;
+function scoreSettingsView(){ const W=scW(); const qn=S.cfg.qnsa||QNSA_DEF;
   return `<div class="grid g2" style="align-items:start"><div class="card"><h3>أوزان المؤشر المركّب</h3><p class="muted small" style="margin:2px 0 10px">يُعاد توزيع الوزن تلقائيًا إذا غاب أحد المكونات (مثل عدم رفع النتائج).</p>
-   <div class="fields">${[["practice","الممارسات الصفية"],["results","تحصيل الطلاب"],["pd","خطة التطوير المهني"]].map(([k,l])=>`<label class="f">${l} (%)<input type="number" min="0" max="100" class="sc-w" data-k="${k}" value="${W[k]}"></label>`).join("")}</div></div>
+   <div class="fields">${[["practice","الممارسات الصفية"],["results","تحصيل الطلاب"]].map(([k,l])=>`<label class="f">${l} (%)<input type="number" min="0" max="100" class="sc-w" data-k="${k}" value="${W[k]}"></label>`).join("")}</div></div>
    </div>
    <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn pri" id="sc-save">حفظ</button></div>`; }
 function bindScoreSettings(){
   const read=()=>{ const qn=$$(".qn-s").map(e=>({std:e.value.trim(),src:$(`.qn-r[data-i="${e.dataset.i}"]`).value})); const W={}; $$(".sc-w").forEach(e=>W[e.dataset.k]=Math.max(0,+e.value||0)); return {qn,W}; };
-  $("#sc-save").onclick=async()=>{ const {W}=read(); S.cfg.scw=W; await saveCfg(); logAct("تعديل أوزان بطاقة الأداء",""); toast("حُفظت الإعدادات"); render(); };
+  $("#sc-save").onclick=async()=>{ const {W}=read(); if(W.practice+W.results<=0){ toast("أدخل وزنًا أكبر من صفر"); return; } S.cfg.scw={practice:W.practice,results:W.results}; await saveCfg(); logAct("تعديل أوزان بطاقة الأداء",""); toast("حُفظت الإعدادات"); render(); };
 }
 
 /* ============ وحدة المعايرة ============ */
